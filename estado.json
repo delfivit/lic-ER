@@ -143,17 +143,18 @@
   "id-4461c23cd981ea04": "27/11/2026",
   "id-b501791e805bc077": "28/11/2026",
   "id-e53713859134a49b": "28/11/2026",
-  "id-55f267a0d8234a21": "30/11/2026"
+  "id-55f267a0d8234a21": "30/11/2026",
+  "id-a7c7341a6fea0fd5": "01/12/2026"
  },
- "ultima_corrida": "2026-12-02T08:24:45",
+ "ultima_corrida": "2026-12-01T09:00:26",
  "ceros": {
   "Boletín Oficial de Entre Ríos": 0,
-  "Municipalidad de Paraná": 2,
+  "Municipalidad de Paraná": 0,
   "Min. Planeamiento (provincia)": 0,
-  "IAPV — Viviendas": 0,
+  "IAPV — Viviendas": 1,
   "Vialidad Entre Ríos (DPV)": 0,
   "Túnel Subfluvial": 0,
-  "ENERSA": 0,
+  "ENERSA": 1,
   "Municipalidad de Crespo": 0,
   "Municipalidad de Chajarí": 60,
   "Municipalidad de Federación": 4,
@@ -167,7 +168,7 @@
   "Municipalidad de Aldea Brasilera": 64,
   "Poder Judicial de Entre Ríos": 0,
   "IAPSER Seguros": 0,
-  "Boletín Oficial Municipalidad de Paraná": 3,
+  "Boletín Oficial Municipalidad de Paraná": 0,
   "UEP — Noticias": 0
  }
 }
