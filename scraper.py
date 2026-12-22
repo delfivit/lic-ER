@@ -13,7 +13,10 @@ from datetime import datetime, date
 from urllib.parse import quote
 from pathlib import Path
 import requests
+import urllib3
 from bs4 import BeautifulSoup
+
+urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 BASE = Path(__file__).parent
 HOY = date.today()
@@ -285,6 +288,9 @@ class Red:
             # nunca llegaba al reintento con navegador (que es justo lo que
             # resuelve el certificado incompleto de ENERSA).
             if isinstance(e, requests.exceptions.SSLError) and not _proxy:
+                alt = self._sin_verificar(pedir, d, json_)
+                if alt is not None:
+                    return alt
                 alt = self._con_navegador(url, d, json_, 'SSL')
                 if alt is not None:
                     return alt
@@ -302,12 +308,42 @@ class Red:
             return None
         except Exception as e:
             if not _proxy and 'SSL' in type(e).__name__.upper():
-                # ENERSA no manda el certificado intermedio: el navegador sí completa la cadena
+                # ENERSA no manda el certificado intermedio: probamos sin
+                # verificar la cadena antes de recurrir al navegador (más
+                # lento y, desde que el sitio no es Cloudflare, menos fiable).
+                alt = self._sin_verificar(pedir, d, json_)
+                if alt is not None:
+                    return alt
                 alt = self._con_navegador(url, d, json_, 'SSL')
                 if alt is not None:
                     return alt
             d['http'] = 'ERROR'
             d['error'] = f'{type(e).__name__}: {e}'[:120]
+            return None
+
+    def _sin_verificar(self, pedir, d, json_):
+        """Reintenta sin validar la cadena de certificados (ENERSA no manda el
+        intermedio). El contenido es público igual; no se manda nada sensible."""
+        try:
+            r = self.s.get(pedir, timeout=(10, 45), allow_redirects=True, verify=False)
+            if r.status_code != 200:
+                return None
+            if json_:
+                d['bytes'] = len(r.content)
+                d['http'] = f'{r.status_code} (sin verificar certificado)'
+                d['error'] = ''
+                return r.json()
+            if not r.encoding or r.encoding.lower() in ('iso-8859-1', 'latin-1'):
+                declarado = re.search(rb'charset\s*=\s*["\']?([\w-]+)', r.content[:4000], re.I)
+                if declarado:
+                    r.encoding = declarado.group(1).decode('ascii', 'ignore')
+                elif r.apparent_encoding:
+                    r.encoding = r.apparent_encoding
+            d['bytes'] = len(r.text)
+            d['http'] = f'{r.status_code} (sin verificar certificado)'
+            d['error'] = ''
+            return r.text
+        except Exception:
             return None
 
     # qué elemento hay que esperar en cada sitio antes de leer la página
@@ -606,15 +642,49 @@ def p_iapv(red, url, nombre):
 def p_enersa(red, url, nombre):
     html = red.get(url, nombre)
     if not html: return []
-    texto = BeautifulSoup(html, 'lxml').get_text('\n')
+    soup = BeautifulSoup(html, 'lxml')
+    texto = soup.get_text('\n')
     out, visto = [], set()
-    for m in re.finditer(r'Licitaci[oó]n\s*N?°?\s*(\d{4}-\d{3,4})\s*[:\-–]\s*["“]?([^"”\n]+)', texto):
+
+    # --- LICITACIONES: avisos individuales, uno por obra/compra grande.
+    # "N°", "Nº" (ordinal, no es el mismo carácter que el de grados) y "N.º"
+    # conviven en la misma página según quién cargó el aviso.
+    for m in re.finditer(r'Licitaci[oó]n\s*N?\.?\s*[°ºª]?\s*(\d{4}-\d{3,4})\s*[:\-–]\s*["“]?([^"”\n]+)', texto):
         num, obj = m.group(1), norm(m.group(2)).rstrip('”"')
         if int(num.split('-')[0]) < HOY.year or num in visto: continue
         visto.add(num)
         out.append(dict(fuente=nombre, organismo='ENERSA', tipo='Licitación', numero=num,
             objeto=obj, apertura_txt='Ver pliego', fecha=None,
             link=url, pdf='', uid=f'{nombre}|{num}'))
+
+    # --- CONCURSO DE PRECIOS: tabla aparte, con compras más chicas (Módulo A/B,
+    # Contrataciones Abreviadas). Columnas: Trámite | Concurso | Descripción | Fecha de cierre.
+    for tabla in soup.find_all('table'):
+        filas = tabla.find_all('tr')
+        if not filas: continue
+        encabezado = [norm(td.get_text()).lstrip('\xad') for td in filas[0].find_all('td')]
+        if not encabezado or 'rámite' not in encabezado[0]: continue
+        for fila in filas[1:]:
+            celdas = fila.find_all('td')
+            if len(celdas) < 4: continue
+            num = norm(celdas[0].get_text())
+            if not re.match(r'^\d{4}-\d+$', num) or num in visto:
+                continue
+            visto.add(num)   # se marca ya: la página repite esta misma tabla 2-3 veces
+            cierre = norm(celdas[3].get_text())
+            fecha = parse_fecha(cierre)
+            # la tabla acumula TODO el año (incluidos los ya adjudicados hace
+            # meses); de ahí solo nos sirven los que todavía están abiertos
+            if not fecha or fecha < HOY:
+                continue
+            tipo = norm(celdas[1].get_text()) or 'Concurso de Precios'
+            enlace = celdas[2].find('a')
+            pliego = enlace['href'] if enlace and enlace.get('href') else ''
+            desc = norm(celdas[2].get_text(' '))
+            desc = re.sub(r'\(?\s*Ver\s*PLIEGOS?[^)\n]*\)?', '', desc, flags=re.I).strip(' .-–—')
+            out.append(dict(fuente=nombre, organismo='ENERSA', tipo=tipo, numero=num,
+                objeto=desc, apertura_txt=cierre or 'Ver pliego', fecha=fecha,
+                link=pliego or url, pdf=pliego, uid=f'{nombre}|{num}'))
     return out
 
 def p_wpjson(red, url, nombre):
